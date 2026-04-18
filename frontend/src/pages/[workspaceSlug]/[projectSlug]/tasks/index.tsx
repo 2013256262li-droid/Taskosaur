@@ -1261,9 +1261,12 @@ function ProjectTasksContent() {
                 router.push('/');
                 return;
               }
-              const path = `/${safeWorkspaceSlug}/${safeProjectSlug}/tasks?type=${v}`;
-              if (isValidInternalPath(path.split('?')[0])) {
-                router.push(path, undefined, {
+              const basePath = `/${safeWorkspaceSlug}/${safeProjectSlug}/tasks`;
+              if (isValidInternalPath(basePath)) {
+                const params = new URLSearchParams(window.location.search);
+                params.set("type", v);
+                const newUrl = `${basePath}?${params.toString()}`;
+                router.push(newUrl, undefined, {
                   shallow: true,
                 });
               } else {

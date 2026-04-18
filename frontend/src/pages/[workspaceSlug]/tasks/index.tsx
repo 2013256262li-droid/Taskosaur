@@ -11,16 +11,17 @@ import TaskListView from "@/components/tasks/views/TaskListView";
 import TaskGanttView from "@/components/tasks/views/TaskGanttView";
 import { HiXMark } from "react-icons/hi2";
 import { Input } from "@/components/ui/input";
-import { ColumnConfig, Project, ViewMode } from "@/types";
+import { ColumnConfig, Project, ViewMode, Workspace } from "@/types";
 import ErrorState from "@/components/common/ErrorState";
 import EmptyState from "@/components/common/EmptyState";
+import ActiveFilterBadges from "@/components/common/ActiveFilterBadges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { HiSearch } from "react-icons/hi";
 import ActionButton from "@/components/common/ActionButton";
 import TabView from "@/components/tasks/TabView";
 import Pagination from "@/components/common/Pagination";
 import { ColumnManager } from "@/components/tasks/ColumnManager";
-import SortingManager, { SortField, SortOrder } from "@/components/tasks/SortIngManager";
+import SortingManager, { SortOrder, SortField } from "@/components/tasks/SortIngManager";
 import { FilterDropdown, useGenericFilters } from "@/components/common/FilterDropdown";
 import { CheckSquare, Flame, Folder, User, Users, Download, Upload, Shapes } from "lucide-react";
 import { TaskPriorities, TaskTypeIcon } from "@/utils/data/taskData";
@@ -34,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
 import { useSlugRedirect, cacheSlugId } from "@/hooks/useSlugRedirect";
+import { useTaskFilters, getActiveFiltersList, ActiveFilter, FilterConfig } from "@/hooks/useTaskFilters";
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState<T>(value);
@@ -44,29 +46,20 @@ function useDebounce<T>(value: T, delay: number): T {
   return debounced;
 }
 
-// Helper function to validate internal paths and prevent open redirect vulnerabilities
 function isValidInternalPath(path: string): boolean {
   if (!path || typeof path !== 'string') return false;
-  // Ensure the path starts with / and doesn't contain protocol or domain
   if (!path.startsWith('/')) return false;
   if (path.includes('://') || path.startsWith('//')) return false;
   return true;
 }
 
-// Helper function to sanitize slug inputs before URL construction
 function sanitizeSlug(slug: string | string[] | undefined): string {
   if (!slug || typeof slug !== 'string') return '';
-  // Allow alphanumeric, dash, underscore, and dot
   if (!/^[a-zA-Z0-9._-]+$/.test(slug)) return '';
   return slug;
 }
 
-interface Workspace {
-  id: string;
-  name: string;
-  organizationId: string;
-  [key: string]: any;
-}
+const COLUMNS_KEY = "tasks_columns";
 
 function WorkspaceTasksContent() {
   const { t } = useTranslation("tasks");
@@ -75,10 +68,6 @@ function WorkspaceTasksContent() {
   const { workspaceSlug } = router.query;
   const { getWorkspaceBySlug, getWorkspaceMembers } = useWorkspace();
   const { getProjectsByWorkspace, getTaskStatusByProject } = useProject();
-
-  const SORT_FIELD_KEY = "tasks_sort_field";
-  const SORT_ORDER_KEY = "tasks_sort_order";
-  const COLUMNS_KEY = "tasks_columns";
 
   const {
     getAllTasks,
@@ -92,11 +81,14 @@ function WorkspaceTasksContent() {
   } = useTask();
 
   const { isAuthenticated, getUserAccess } = useAuth();
+  const isAuth = !!isAuthenticated();
+
+  const [hasAccess, setHasAccess] = useState(false);
+  const [userAccess, setUserAccess] = useState(null);
 
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [searchInput, setSearchInput] = useState("");
   const [currentView, setCurrentView] = useState<"list" | "kanban" | "gantt">(() => {
     const type =
       typeof window !== "undefined"
@@ -105,17 +97,8 @@ function WorkspaceTasksContent() {
     return type === "list" || type === "gantt" || type === "kanban" ? type : "list";
   });
   const [ganttViewMode, setGanttViewMode] = useState<ViewMode>("days");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
   const [isNewTaskModalOpen, setNewTaskModalOpen] = useState(false);
   const [isCsvImportOpen, setCsvImportOpen] = useState(false);
-  const [hasAccess, setHasAccess] = useState(false);
-  const [userAccess, setUserAccess] = useState(null);
-
-  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
-  const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
-  const [selectedPriorities, setSelectedPriorities] = useState<string[]>([]);
-  const [selectedTaskTypes, setSelectedTaskTypes] = useState<string[]>([]);
   const [availableStatuses, setAvailableStatuses] = useState<any[]>([]);
   const [availablePriorities] = useState(TaskPriorities);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
@@ -123,35 +106,27 @@ function WorkspaceTasksContent() {
   const [ganttTasks, setGanttTasks] = useState<any[]>([]);
   const [selectedTasks, setSelectedTasks] = useState<string[]>([]);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
-  const [selectedAssignees, setSelectedAssignees] = useState<string[]>([]);
-  const [selectedReporters, setSelectedReporters] = useState<string[]>([]);
 
-  useEffect(() => {
-    if (router.isReady) {
-      const { projects, statuses, priorities, types, assignees, reporters } = router.query;
-      if (projects) setSelectedProjects((Array.isArray(projects) ? projects : projects.split(",")));
-      if (statuses) setSelectedStatuses((Array.isArray(statuses) ? statuses : statuses.split(",")));
-      if (priorities) setSelectedPriorities((Array.isArray(priorities) ? priorities : priorities.split(",")));
-      if (types) setSelectedTaskTypes((Array.isArray(types) ? types : types.split(",")));
-      if (assignees) setSelectedAssignees((Array.isArray(assignees) ? assignees : assignees.split(",")));
-      if (reporters) setSelectedReporters((Array.isArray(reporters) ? reporters : reporters.split(",")));
-    }
-  }, [router.isReady]);
-
-  const handleTaskSelect = (taskId: string) => {
-    setSelectedTasks((prev) =>
-      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
-    );
-  };
-
-  const [sortField, setSortField] = useState<SortField>(() => {
-    return localStorage.getItem(SORT_FIELD_KEY) || "createdAt";
-  });
-
-  const [sortOrder, setSortOrder] = useState<SortOrder>(() => {
-    const stored = localStorage.getItem(SORT_ORDER_KEY);
-    return stored === "asc" || stored === "desc" ? stored : "desc";
-  });
+  const taskFilters = useTaskFilters();
+  const {
+    filters,
+    isInitialized,
+    setSearch,
+    setSortField: setSortFieldFromHook,
+    toggleSortOrder,
+    setPage,
+    setPageSize: setPageSizeFromHook,
+    toggleStatus,
+    togglePriority,
+    toggleType,
+    toggleProject,
+    toggleAssignee,
+    toggleReporter,
+    clearAll: clearAllFilters,
+    hasActiveFilters,
+    activeFiltersCount,
+    apiParams,
+  } = taskFilters;
 
   const [columns, setColumns] = useState<ColumnConfig[]>(() => {
     if (typeof window === "undefined") return [];
@@ -163,22 +138,17 @@ function WorkspaceTasksContent() {
     }
   });
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const priorityParams = params.get("priorities");
-      const statusParams = params.get("statuses");
-
-      if (priorityParams) {
-        setSelectedPriorities(priorityParams.split(","));
-      }
-      if (statusParams) {
-        setSelectedStatuses(statusParams.split(","));
-      }
-    }
-  }, [router.asPath]);
+  const handleTaskSelect = (taskId: string) => {
+    setSelectedTasks((prev) =>
+      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
+    );
+  };
 
   const error = contextError || localError;
+
+  useEffect(() => {
+    localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
+  }, [columns]);
 
   const pagination = useMemo(() => {
     if (!taskResponse) {
@@ -200,44 +170,10 @@ function WorkspaceTasksContent() {
     };
   }, [taskResponse]);
 
-  useEffect(() => {
-    localStorage.setItem(SORT_FIELD_KEY, sortField);
-  }, [sortField]);
-
-  useEffect(() => {
-    localStorage.setItem(SORT_ORDER_KEY, sortOrder);
-  }, [sortOrder]);
-
-  useEffect(() => {
-    localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
-  }, [columns]);
-
-  useEffect(() => {
-    if (workspace?.id && !projectsLoaded) {
-      (async () => {
-        try {
-          const projects = await getProjectsByWorkspace(workspace.id);
-          setProjects(projects || []);
-          setProjectsLoaded(true);
-        } catch (error) {
-          console.error("Failed to fetch workspace projects:", error);
-          setProjects([]);
-        }
-      })();
-    }
-  }, [workspace?.id, projectsLoaded]);
-
-  useEffect(() => {
-    const fetchMeta = async () => {
-      setAddTaskStatuses([]);
-    };
-    fetchMeta();
-  }, [workspace?.id, workspace?.organizationId]);
-
   const routeRef = useRef<string>("");
   const firstRenderRef = useRef(true);
-  const debouncedSearchQuery = useDebounce(searchInput, 500);
-  const hasValidAuth = !!isAuthenticated() && !!workspaceSlug;
+  const debouncedSearchQuery = useDebounce(filters.search, 500);
+  const hasValidAuth = !!isAuth && !!workspaceSlug;
   const { createSection } = useGenericFilters();
 
   const validateRequiredData = useCallback(() => {
@@ -341,10 +277,9 @@ function WorkspaceTasksContent() {
     try {
       setLocalError(null);
 
-      // When no status filter is selected on list view, exclude the last workflow status (completed/done)
       let statusFilter: { statuses?: string } = {};
-      if (selectedStatuses.length > 0) {
-        statusFilter = { statuses: selectedStatuses.join(",") };
+      if (filters.statuses.length > 0) {
+        statusFilter = { statuses: filters.statuses.join(",") };
       } else if (currentView === "list" && availableStatuses.length > 0) {
         const maxPosition = Math.max(...availableStatuses.map((s) => s.position ?? 0));
         const activeStatusIds = availableStatuses
@@ -355,36 +290,12 @@ function WorkspaceTasksContent() {
         }
       }
 
-      // Build parameters for getAllTasks
       const params = {
         workspaceId: workspace.id,
-        ...(selectedProjects.length > 0 && {
-          projectId: selectedProjects.join(","),
-        }),
         ...statusFilter,
-        ...(selectedPriorities.length > 0 && {
-          priorities: selectedPriorities.join(","),
-        }),
-        ...(selectedTaskTypes.length > 0 && {
-          types: selectedTaskTypes.join(","),
-        }),
-        ...(debouncedSearchQuery.trim() && {
-          search: debouncedSearchQuery.trim(),
-        }),
-        ...(selectedAssignees.length > 0 && {
-          assignees: selectedAssignees.join(","),
-        }),
-        ...(selectedReporters.length > 0 && {
-          reporters: selectedReporters.join(","),
-        }),
-        sortBy: sortField,
-        sortOrder: sortOrder,
-
-        page: currentPage,
-        limit: pageSize,
+        ...apiParams,
       };
 
-      // Call getAllTasks - this will update tasks and taskResponse in context
       await getAllTasks(workspace.organizationId, params);
     } catch (error) {
       console.error("Failed to load tasks:", error);
@@ -395,21 +306,12 @@ function WorkspaceTasksContent() {
   }, [
     workspace?.organizationId,
     workspace?.id,
-    currentPage,
-    pageSize,
-    debouncedSearchQuery,
-    selectedProjects,
-    selectedStatuses,
-    selectedPriorities,
-    selectedTaskTypes,
-    selectedAssignees,
-    selectedReporters,
+    filters.statuses,
     availableStatuses,
     currentView,
     validateRequiredData,
     getAllTasks,
-    sortField,
-    sortOrder,
+    apiParams,
   ]);
 
   const loadGanttData = useCallback(async () => {
@@ -426,7 +328,7 @@ function WorkspaceTasksContent() {
       setGanttTasks([]);
       setIsInitialLoad(false);
     }
-  }, [workspace?.id, getCalendarTask]);
+  }, [workspace?.id, workspace?.organizationId, getCalendarTask]);
 
   const handleTaskUpdate = useCallback(
     async (taskId: string, updates: any) => {
@@ -456,36 +358,39 @@ function WorkspaceTasksContent() {
   }, [router.isReady, workspaceSlug]);
 
   useEffect(() => {
-    // For list view, wait for statuses to load so we can exclude the last workflow status
     if (workspace?.organizationId && workspace?.id && (currentView !== "list" || availableStatuses.length > 0)) {
       loadTasks();
     }
-  }, [workspace?.organizationId, workspace?.id, selectedAssignees, selectedReporters, availableStatuses, currentView]);
+  }, [workspace?.organizationId, workspace?.id, filters.assignees, filters.reporters, availableStatuses, currentView]);
 
   const previousFiltersRef = useRef({
-    page: currentPage,
-    pageSize,
+    page: filters.page,
+    pageSize: filters.pageSize,
     search: debouncedSearchQuery,
-    projects: selectedProjects.join(","),
-    statuses: selectedStatuses.join(","),
-    priorities: selectedPriorities.join(","),
-    types: selectedTaskTypes.join(","),
-    sortField,
-    sortOrder,
+    projects: filters.projects.join(","),
+    statuses: filters.statuses.join(","),
+    priorities: filters.priorities.join(","),
+    types: filters.types.join(","),
+    assignees: filters.assignees.join(","),
+    reporters: filters.reporters.join(","),
+    sortField: filters.sortField,
+    sortOrder: filters.sortOrder,
   });
 
   useEffect(() => {
     if (!workspace?.organizationId || !workspace?.id) return;
     const currentFilters = {
-      page: currentPage,
-      pageSize,
+      page: filters.page,
+      pageSize: filters.pageSize,
       search: debouncedSearchQuery,
-      projects: selectedProjects.join(","),
-      statuses: selectedStatuses.join(","),
-      priorities: selectedPriorities.join(","),
-      types: selectedTaskTypes.join(","),
-      sortField,
-      sortOrder,
+      projects: filters.projects.join(","),
+      statuses: filters.statuses.join(","),
+      priorities: filters.priorities.join(","),
+      types: filters.types.join(","),
+      assignees: filters.assignees.join(","),
+      reporters: filters.reporters.join(","),
+      sortField: filters.sortField,
+      sortOrder: filters.sortOrder,
     };
     const filtersChanged =
       JSON.stringify(currentFilters) !== JSON.stringify(previousFiltersRef.current);
@@ -497,16 +402,19 @@ function WorkspaceTasksContent() {
   }, [
     workspace?.organizationId,
     workspace?.id,
-    currentPage,
-    pageSize,
+    filters.page,
+    filters.pageSize,
     debouncedSearchQuery,
-    selectedProjects,
-    selectedStatuses,
-    selectedPriorities,
-    selectedTaskTypes,
+    filters.projects,
+    filters.statuses,
+    filters.priorities,
+    filters.types,
+    filters.assignees,
+    filters.reporters,
+    filters.sortField,
+    filters.sortOrder,
     validateRequiredData,
-    sortField,
-    sortOrder,
+    loadTasks,
   ]);
 
   const projectFilters = useMemo(
@@ -515,10 +423,10 @@ function WorkspaceTasksContent() {
         id: project.id,
         name: project.name,
         value: project.id,
-        selected: selectedProjects.includes(project.id),
+        selected: filters.projects.includes(project.id),
         count: tasks.filter((task) => task.projectId === project.id).length,
       })),
-    [projects, selectedProjects, tasks]
+    [projects, filters.projects, tasks]
   );
 
   const statusFilters = useMemo(
@@ -529,7 +437,7 @@ function WorkspaceTasksContent() {
           id: status.id,
           name: status.name,
           value: status.id,
-          selected: allIds.some((id: string) => selectedStatuses.includes(id)),
+          selected: allIds.some((id: string) => filters.statuses.includes(id)),
           count: tasks.filter((task) => {
             const taskStatusId =
               task.statusId || (typeof task.status === "object" ? task.status?.id : task.status);
@@ -538,7 +446,7 @@ function WorkspaceTasksContent() {
           color: status.color || "#6b7280",
         };
       }),
-    [availableStatuses, selectedStatuses, tasks]
+    [availableStatuses, filters.statuses, tasks]
   );
 
   const priorityFilters = useMemo(
@@ -547,11 +455,11 @@ function WorkspaceTasksContent() {
         id: priority.id,
         name: priority.name,
         value: priority.value,
-        selected: selectedPriorities.includes(priority.value),
+        selected: filters.priorities.includes(priority.value),
         count: tasks.filter((task) => task.priority === priority.value).length,
         color: priority.color,
       })),
-    [availablePriorities, selectedPriorities, tasks]
+    [availablePriorities, filters.priorities, tasks]
   );
 
   const taskTypeFilters = useMemo(
@@ -563,12 +471,12 @@ function WorkspaceTasksContent() {
           id: type,
           name: type.charAt(0) + type.slice(1).toLowerCase(),
           value: type,
-          selected: selectedTaskTypes.includes(type),
+          selected: filters.types.includes(type),
           count: tasks.filter((task) => task.type === type).length,
           color: iconData?.color || "text-gray-500",
         };
       }),
-    [selectedTaskTypes, tasks]
+    [filters.types, tasks]
   );
 
   const assigneeFilters = useMemo(() => {
@@ -576,7 +484,7 @@ function WorkspaceTasksContent() {
       id: member.user.id,
       name: member?.user?.firstName + " " + member.user.lastName,
       value: member?.user.id,
-      selected: selectedAssignees.includes(member.user.id),
+      selected: filters.assignees.includes(member.user.id),
       count: Array.isArray(tasks)
         ? tasks.filter((task) =>
           Array.isArray(task.assignees)
@@ -586,14 +494,14 @@ function WorkspaceTasksContent() {
         : 0,
       email: member?.user?.email,
     }));
-  }, [workspaceMembers, selectedAssignees, tasks]);
+  }, [workspaceMembers, filters.assignees, tasks]);
 
   const reporterFilters = useMemo(() => {
     return workspaceMembers.map((member) => ({
       id: member.user.id,
       name: member?.user?.firstName + " " + member.user.lastName,
       value: member?.user.id,
-      selected: selectedReporters.includes(member.user.id),
+      selected: filters.reporters.includes(member.user.id),
       count: Array.isArray(tasks)
         ? tasks.filter((task) =>
           Array.isArray(task.reporters)
@@ -603,108 +511,57 @@ function WorkspaceTasksContent() {
         : 0,
       email: member?.user?.email,
     }));
-  }, [workspaceMembers, selectedReporters, tasks]);
+  }, [workspaceMembers, filters.reporters, tasks]);
 
-  const toggleProject = useCallback((id: string) => {
-    setSelectedProjects((prev) => {
-      const newSelection = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      const newQuery = { ...router.query };
-      if (newSelection.length > 0) {
-        newQuery.projects = newSelection.join(",");
-      } else {
-        delete newQuery.projects;
-      }
-      router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
-      return newSelection;
-    });
-    setCurrentPage(1);
-  }, [router]);
-
-  const toggleStatus = useCallback((id: string) => {
-    const status = availableStatuses.find((s: any) => s.id === id);
-    const allIds = status?.allIds || [id];
-
-    setSelectedStatuses((prev) => {
-      const newSelection = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      const newQuery = { ...router.query };
-      if (newSelection.length > 0) {
-        newQuery.statuses = newSelection.join(",");
-      } else {
-        delete newQuery.statuses;
-      }
-      router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
-      return newSelection;
-    });
-    setCurrentPage(1);
-  }, [router]);
-
-  const togglePriority = useCallback((id: string) => {
-    setSelectedPriorities((prev) => {
-      const newSelection = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      const newQuery = { ...router.query };
-      if (newSelection.length > 0) {
-        newQuery.priorities = newSelection.join(",");
-      } else {
-        delete newQuery.priorities;
-      }
-      router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
-      return newSelection;
-    });
-    setCurrentPage(1);
-  }, [router]);
-
-  const toggleTaskType = useCallback((id: string) => {
-    setSelectedTaskTypes((prev) => {
-      const newSelection = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      const newQuery = { ...router.query };
-      if (newSelection.length > 0) {
-        newQuery.types = newSelection.join(",");
-      } else {
-        delete newQuery.types;
-      }
-      router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
-      return newSelection;
-    });
-    setCurrentPage(1);
-  }, [router]);
-
-  const toggleAssignee = useCallback((id: string) => {
-    setSelectedAssignees((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-    setCurrentPage(1);
-  }, []);
-
-  const toggleReporter = useCallback((id: string) => {
-    setSelectedReporters((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-    setCurrentPage(1);
-  }, []);
-
-  // Fetch statuses for selected project or all statuses for organization
-  useEffect(() => {
-    const fetchStatuses = async () => {
-      if (selectedProjects.length === 1) {
-        try {
-          const statuses = await getTaskStatusByProject(selectedProjects[0]);
-          setAvailableStatuses(statuses || []);
-        } catch (error) {
-          console.error("Failed to fetch statuses for selected project:", error);
-          setAvailableStatuses([]);
-        }
-      } else if (workspace?.organizationId) {
-        try {
-          const statuses = await getAllTaskStatuses({ organizationId: workspace.organizationId });
-          setAvailableStatuses(statuses || []);
-        } catch (error) {
-          console.error("Failed to fetch all task statuses:", error);
-          setAvailableStatuses([]);
-        }
-      }
+  const filterConfigs: {
+    projects?: FilterConfig[];
+    statuses?: FilterConfig[];
+    priorities?: FilterConfig[];
+    types?: FilterConfig[];
+    assignees?: FilterConfig[];
+    reporters?: FilterConfig[];
+  } = useMemo(() => {
+    return {
+      projects: projectFilters.map(p => ({ id: p.id, label: p.name, value: p.value })),
+      statuses: statusFilters.map(s => ({ id: s.id, label: s.name, value: s.value, color: s.color })),
+      priorities: priorityFilters.map(p => ({ id: p.id, label: p.name, value: p.value, color: p.color })),
+      types: taskTypeFilters.map(t => ({ id: t.id, label: t.name, value: t.value, color: t.color })),
+      assignees: assigneeFilters.map(a => ({ id: a.id, label: a.name, value: a.value })),
+      reporters: reporterFilters.map(r => ({ id: r.id, label: r.name, value: r.value })),
     };
-    fetchStatuses();
-  }, [selectedProjects, workspace?.organizationId]);
+  }, [projectFilters, statusFilters, priorityFilters, taskTypeFilters, assigneeFilters, reporterFilters]);
+
+  const activeFiltersList = useMemo(() => {
+    return getActiveFiltersList(filters, filterConfigs);
+  }, [filters, filterConfigs]);
+
+  const handleRemoveFilter = useCallback((filter: ActiveFilter) => {
+    if (filter.category === "search") {
+      setSearch("");
+    } else if (filter.category === "projects") {
+      toggleProject(filter.value);
+    } else if (filter.category === "statuses") {
+      toggleStatus(filter.value);
+    } else if (filter.category === "priorities") {
+      togglePriority(filter.value);
+    } else if (filter.category === "types") {
+      toggleType(filter.value);
+    } else if (filter.category === "assignees") {
+      toggleAssignee(filter.value);
+    } else if (filter.category === "reporters") {
+      toggleReporter(filter.value);
+    }
+  }, [setSearch, toggleProject, toggleStatus, togglePriority, toggleType, toggleAssignee, toggleReporter]);
+
+  const handleSortFieldChange = useCallback((field: string) => {
+    setSortFieldFromHook(field);
+  }, [setSortFieldFromHook]);
+
+  const handleSortOrderChange = useCallback((order: SortOrder) => {
+    if (order !== filters.sortOrder) {
+      toggleSortOrder();
+    }
+  }, [filters.sortOrder, toggleSortOrder]);
 
   const filterSections = useMemo(
     () => [
@@ -713,16 +570,13 @@ function WorkspaceTasksContent() {
         title: t("filters.project"),
         icon: Folder,
         data: projectFilters,
-        selectedIds: selectedProjects,
+        selectedIds: filters.projects,
         searchable: true,
         multiSelect: false,
         onToggle: toggleProject,
         onSelectAll: undefined,
         onClearAll: () => {
-          setSelectedProjects([]);
-          const newQuery = { ...router.query };
-          delete newQuery.projects;
-          router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
+          filters.projects.forEach((id) => toggleProject(id));
         },
       }),
       createSection({
@@ -730,20 +584,18 @@ function WorkspaceTasksContent() {
         title: t("filters.status"),
         icon: CheckSquare,
         data: statusFilters,
-        selectedIds: selectedStatuses,
+        selectedIds: filters.statuses,
         searchable: false,
         onToggle: toggleStatus,
         onSelectAll: () => {
-          const allValues = statusFilters.map((s) => s.id);
-          setSelectedStatuses(allValues);
-          const newQuery = { ...router.query, statuses: allValues.join(",") };
-          router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
+          availableStatuses.forEach((s) => {
+            if (!filters.statuses.includes(s.id)) {
+              toggleStatus(s.id);
+            }
+          });
         },
         onClearAll: () => {
-          setSelectedStatuses([]);
-          const newQuery = { ...router.query };
-          delete newQuery.statuses;
-          router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
+          filters.statuses.forEach((id) => toggleStatus(id));
         },
       }),
       createSection({
@@ -751,20 +603,18 @@ function WorkspaceTasksContent() {
         title: t("filters.priority"),
         icon: Flame,
         data: priorityFilters,
-        selectedIds: selectedPriorities,
+        selectedIds: filters.priorities,
         searchable: false,
         onToggle: togglePriority,
         onSelectAll: () => {
-          const allValues = priorityFilters.map((p) => p.id);
-          setSelectedPriorities(allValues);
-          const newQuery = { ...router.query, priorities: allValues.join(",") };
-          router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
+          availablePriorities.forEach((p) => {
+            if (!filters.priorities.includes(p.value)) {
+              togglePriority(p.value);
+            }
+          });
         },
         onClearAll: () => {
-          setSelectedPriorities([]);
-          const newQuery = { ...router.query };
-          delete newQuery.priorities;
-          router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
+          filters.priorities.forEach((id) => togglePriority(id));
         },
       }),
       createSection({
@@ -772,20 +622,18 @@ function WorkspaceTasksContent() {
         title: t("filters.type"),
         icon: Shapes,
         data: taskTypeFilters,
-        selectedIds: selectedTaskTypes,
+        selectedIds: filters.types,
         searchable: false,
-        onToggle: toggleTaskType,
+        onToggle: toggleType,
         onSelectAll: () => {
-          const allValues = taskTypeFilters.map((t) => t.id);
-          setSelectedTaskTypes(allValues);
-          const newQuery = { ...router.query, types: allValues.join(",") };
-          router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
+          Object.keys(TaskTypeIcon).forEach((t) => {
+            if (!filters.types.includes(t)) {
+              toggleType(t);
+            }
+          });
         },
         onClearAll: () => {
-          setSelectedTaskTypes([]);
-          const newQuery = { ...router.query };
-          delete newQuery.types;
-          router.push({ pathname: router.pathname, query: newQuery }, undefined, { shallow: true });
+          filters.types.forEach((id) => toggleType(id));
         },
       }),
       createSection({
@@ -793,63 +641,68 @@ function WorkspaceTasksContent() {
         title: t("filters.assignee"),
         icon: User,
         data: assigneeFilters,
-        selectedIds: selectedAssignees,
+        selectedIds: filters.assignees,
         searchable: true,
         onToggle: toggleAssignee,
-        onSelectAll: () => setSelectedAssignees(assigneeFilters.map((a) => a.id)),
-        onClearAll: () => setSelectedAssignees([]),
+        onSelectAll: () => {
+          workspaceMembers.forEach((m) => {
+            if (!filters.assignees.includes(m.user.id)) {
+              toggleAssignee(m.user.id);
+            }
+          });
+        },
+        onClearAll: () => {
+          filters.assignees.forEach((id) => toggleAssignee(id));
+        },
       }),
       createSection({
         id: "reporter",
         title: t("filters.reporter"),
         icon: Users,
         data: reporterFilters,
-        selectedIds: selectedReporters,
+        selectedIds: filters.reporters,
         searchable: true,
         onToggle: toggleReporter,
-        onSelectAll: () => setSelectedReporters(reporterFilters.map((r) => r.id)),
-        onClearAll: () => setSelectedReporters([]),
+        onSelectAll: () => {
+          workspaceMembers.forEach((m) => {
+            if (!filters.reporters.includes(m.user.id)) {
+              toggleReporter(m.user.id);
+            }
+          });
+        },
+        onClearAll: () => {
+          filters.reporters.forEach((id) => toggleReporter(id));
+        },
       }),
     ],
     [
+      projectFilters,
+      statusFilters,
       priorityFilters,
       taskTypeFilters,
-      selectedProjects,
-      selectedStatuses,
-      selectedPriorities,
-      selectedTaskTypes,
       assigneeFilters,
       reporterFilters,
-      selectedAssignees,
-      selectedReporters,
-      toggleAssignee,
-      toggleReporter,
+      filters.projects,
+      filters.statuses,
+      filters.priorities,
+      filters.types,
+      filters.assignees,
+      filters.reporters,
       toggleProject,
       toggleStatus,
       togglePriority,
-      toggleTaskType,
+      toggleType,
+      toggleAssignee,
+      toggleReporter,
+      createSection,
+      availableStatuses,
+      availablePriorities,
+      workspaceMembers,
       t,
     ]
   );
 
-  const totalActiveFilters =
-    selectedProjects.length +
-    selectedStatuses.length +
-    selectedPriorities.length +
-    selectedTaskTypes.length +
-    selectedAssignees.length +
-    selectedReporters.length;
-
-  const clearAllFilters = useCallback(() => {
-    setSelectedProjects([]);
-    setSelectedStatuses([]);
-    setSelectedPriorities([]);
-    setSelectedTaskTypes([]);
-    setSelectedAssignees([]);
-    setSelectedReporters([]);
-    setCurrentPage(1);
-    router.push({ pathname: router.pathname }, undefined, { shallow: true });
-  }, [router]);
+  const totalActiveFilters = activeFiltersCount;
 
   const handleAddColumn = (columnId: string) => {
     const columnConfigs: Record<string, { label: string; type: ColumnConfig["type"] }> = {
@@ -915,50 +768,65 @@ function WorkspaceTasksContent() {
   }, [loadInitialData, loadTasks, workspace?.organizationId, workspace?.id]);
 
   const handlePageChange = useCallback((page: number) => {
-    setCurrentPage(page);
-  }, []);
+    setPage(page);
+  }, [setPage]);
 
   const handlePageSizeChange = useCallback((size: number) => {
-    setPageSize(size);
-    setCurrentPage(1);
-  }, []);
+    setPageSizeFromHook(size);
+  }, [setPageSizeFromHook]);
 
   const clearSearch = useCallback(() => {
-    setSearchInput("");
-  }, []);
+    setSearch("");
+  }, [setSearch]);
 
-  // Tasks are already sorted by the backend, so we use tasks directly
-  const sortedTasks = tasks;
+  const handleCreateTaskClick = useCallback(() => {
+    const safeSlug = sanitizeSlug(workspaceSlug);
+    if (!safeSlug) {
+      console.error('Invalid workspace slug');
+      router.push('/');
+      return;
+    }
+    const path = `/${safeSlug}/tasks/new`;
+    if (isValidInternalPath(path)) {
+      router.push(path);
+    } else {
+      router.push('/');
+    }
+  }, [router, workspaceSlug]);
 
   const handleExport = useCallback((format: "csv" | "pdf" | "xlsx" | "json" = "csv") => {
     const dateStr = new Date().toISOString().split("T")[0];
     if (format === "csv") {
-      exportTasksToCSV(sortedTasks, columns, `tasks_export_${dateStr}.csv`, {
+      exportTasksToCSV(tasks, columns, `tasks_export_${dateStr}.csv`, {
         showProject: true,
       });
     } else if (format === "xlsx") {
-      exportTasksToXLSX(sortedTasks, columns, `tasks_export_${dateStr}.xlsx`, {
+      exportTasksToXLSX(tasks, columns, `tasks_export_${dateStr}.xlsx`, {
         showProject: true,
       });
     } else if (format === "json") {
-      exportTasksToJSON(sortedTasks, columns, `tasks_export_${dateStr}.json`, {
+      exportTasksToJSON(tasks, columns, `tasks_export_${dateStr}.json`, {
         showProject: true,
       });
     } else {
-      exportTasksToPDF(sortedTasks, columns, `tasks_export_${dateStr}.pdf`, {
+      exportTasksToPDF(tasks, columns, `tasks_export_${dateStr}.pdf`, {
         showProject: true,
       });
     }
-  }, [columns, sortedTasks]);
+  }, [columns, tasks]);
 
   const renderContent = () => {
     if (isInitialLoad || isLoading) return <TaskTableSkeleton />;
 
-    if (!sortedTasks.length && currentView !== "gantt") {
+    if (!tasks.length && currentView !== "gantt") {
       return (
         <EmptyState
-          searchQuery={debouncedSearchQuery}
-          priorityFilter={selectedPriorities.length > 0 ? "filtered" : "all"}
+          filters={filters}
+          activeFilters={activeFiltersList}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={clearAllFilters}
+          canCreateTask={hasAccess && isAuth}
+          onCreateTask={handleCreateTaskClick}
         />
       );
     }
@@ -985,7 +853,7 @@ function WorkspaceTasksContent() {
       default:
         return (
           <TaskListView
-            tasks={sortedTasks}
+            tasks={tasks}
             workspaceSlug={workspaceSlug as string}
             projects={projects}
             projectsOfCurrentWorkspace={projects}
@@ -1010,9 +878,7 @@ function WorkspaceTasksContent() {
 
   return (
     <div className="dashboard-container flex flex-col">
-      {/* Unified Sticky Header */}
       <div className="sticky top-0 z-50 bg-[var(--background)]/95 backdrop-blur supports-[backdrop-filter]:bg-[var(--background)]/80 border-b border-[var(--border)]/10 -mx-4 px-4 pb-0 pt-4">
-        {/* PageHeader */}
         <div className="pb-2">
           <PageHeader
             title={workspace ? t("workspaceTasks", { name: workspace.name }) : t("defaultWorkspaceTasks")}
@@ -1025,11 +891,11 @@ function WorkspaceTasksContent() {
                     <Input
                       type="text"
                       placeholder={t("searchPlaceholder")}
-                      value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
+                      value={filters.search}
+                      onChange={(e) => setSearch(e.target.value)}
                       className="pl-10 rounded-md border border-[var(--border)]"
                     />
-                    {searchInput && (
+                    {filters.search && (
                       <button
                         onClick={clearSearch}
                         className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
@@ -1055,20 +921,7 @@ function WorkspaceTasksContent() {
                   <ActionButton
                     primary
                     showPlusIcon
-                    onClick={() => {
-                      const safeSlug = sanitizeSlug(workspaceSlug);
-                      if (!safeSlug) {
-                        console.error('Invalid workspace slug');
-                        router.push('/');
-                        return;
-                      }
-                      const path = `/${safeSlug}/tasks/new`;
-                      if (isValidInternalPath(path)) {
-                        router.push(path);
-                      } else {
-                        router.push('/');
-                      }
-                    }}
+                    onClick={handleCreateTaskClick}
                     disabled={!workspace?.id}
                   >
                     {t("createTask")}
@@ -1104,7 +957,17 @@ function WorkspaceTasksContent() {
           />
         </div>
 
-        {/* TabView */}
+        {hasActiveFilters && isAuth && (
+          <div className="py-2 px-1 border-t border-[var(--border)]/50">
+            <ActiveFilterBadges
+              filters={filters}
+              activeFilters={activeFiltersList}
+              onRemoveFilter={handleRemoveFilter}
+              onClearAll={clearAllFilters}
+            />
+          </div>
+        )}
+
         <div className="py-3 border-t border-[var(--border)]/50">
           <TabView
             currentView={currentView}
@@ -1148,10 +1011,10 @@ function WorkspaceTasksContent() {
                 {currentView === "list" && (
                   <div className="flex items-center gap-2">
                     <SortingManager
-                      sortField={sortField}
-                      sortOrder={sortOrder}
-                      onSortFieldChange={setSortField}
-                      onSortOrderChange={setSortOrder}
+                      sortField={filters.sortField}
+                      sortOrder={filters.sortOrder}
+                      onSortFieldChange={handleSortFieldChange}
+                      onSortOrderChange={handleSortOrderChange}
                     />
 
                     <ColumnManager
@@ -1199,16 +1062,14 @@ function WorkspaceTasksContent() {
           />
         </div>
       </div>
-      {/* Scrollable Content */}
       <div className="rounded-md">
         {error ? <ErrorState error={error} onRetry={handleRetry} /> : renderContent()}
       </div>
-      {/* Natural Flow Pagination */}
       {showPagination && (
         <div className="mt-4 border-t border-[var(--border)]/50 py-4 -mx-4 px-4">
           <Pagination
             pagination={pagination}
-            pageSize={pageSize}
+            pageSize={filters.pageSize}
             onPageSizeChange={handlePageSizeChange}
             onPageChange={handlePageChange}
             itemType="tasks"

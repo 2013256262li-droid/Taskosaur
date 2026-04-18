@@ -9,7 +9,7 @@ export default function SetupChecker({ children }: { children: React.ReactNode }
   useEffect(() => {
     const checkSetupStatus = async () => {
       // Skip setup check on routes that don't need it
-      const skipRoutes = ["/login", "/register", "/forgot-password", "/reset-password", "/terms-of-service", "/privacy-policy", "/public/"];
+      const skipRoutes = ["/login", "/register", "/forgot-password", "/reset-password", "/terms-of-service", "/privacy-policy", "/public/", "/dev/"];
       const shouldSkip = skipRoutes.some(route => router.pathname.startsWith(route));
 
       if (shouldSkip) {

@@ -26,7 +26,7 @@ export default function ProtectedRoute({
     "/setup",
     "/public/task/[token]",
     "/invite",
-    "/invite/invalid"
+    "/invite/invalid",
   ],
 }: ProtectedRouteProps) {
   const {
@@ -44,11 +44,13 @@ export default function ProtectedRoute({
   const isPublicRoute = 
     publicRoutes.includes(router.pathname) || 
     router.pathname.startsWith("/public/task/") ||
-    (typeof window !== "undefined" && window.location.pathname.startsWith("/public/"));
+    router.pathname.startsWith("/dev/") ||
+    (typeof window !== "undefined" && window.location.pathname.startsWith("/public/")) ||
+    (typeof window !== "undefined" && window.location.pathname.startsWith("/dev/"));
 
   //For Public
   const isProjectRoute = router.pathname.includes("/[workspaceSlug]/[projectSlug]") ||
-    (typeof window !== "undefined" && /\/[^\/]+\/[^\/]+/.test(window.location.pathname) && !window.location.pathname.startsWith("/public/") && !window.location.pathname.startsWith("/admin"));
+    (typeof window !== "undefined" && /\/[^\/]+\/[^\/]+/.test(window.location.pathname) && !window.location.pathname.startsWith("/public/") && !window.location.pathname.startsWith("/admin") && !window.location.pathname.startsWith("/dev/"));
   const is404 = router.pathname === "/404";
   // Check the actual path to exclude settings and members routes
   const actualPath = typeof window !== "undefined" ? window.location.pathname : router.asPath.split("?")[0];

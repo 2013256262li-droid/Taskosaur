@@ -1,8 +1,20 @@
 import Link from "next/link";
 import { useRouter } from "next/router";
+import { useEffect } from "react";
 
 export default function DevIndexPage() {
   const router = useRouter();
+  const isDevMode = process.env.NODE_ENV === "development";
+
+  useEffect(() => {
+    if (!isDevMode) {
+      router.replace("/404");
+    }
+  }, [router, isDevMode]);
+
+  if (!isDevMode) {
+    return null;
+  }
 
   return (
     <div className="min-h-screen bg-[var(--background)]">

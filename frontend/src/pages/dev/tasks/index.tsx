@@ -1,34 +1,34 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { useRouter } from "next/router";
-import { useTranslation } from "react-i18next";
 import { HiXMark } from "react-icons/hi2";
 import { HiSearch } from "react-icons/hi";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import EmptyState from "@/components/common/EmptyState";
-import ActiveFilterBadges from "@/components/common/ActiveFilterBadges";
-import { PageHeader } from "@/components/common/PageHeader";
-import ActionButton from "@/components/common/ActionButton";
-import TabView from "@/components/tasks/TabView";
-import Pagination from "@/components/common/Pagination";
-import { FilterDropdown, useGenericFilters } from "@/components/common/FilterDropdown";
-import SortingManager, { SortOrder } from "@/components/tasks/SortIngManager";
 import {
   CheckSquare,
   Flame,
   User,
   Users,
-  Download,
-  Upload,
   Shapes,
   Folder,
-  Plus,
+  X,
 } from "lucide-react";
 import {
   TaskPriorities,
   TaskTypeIcon,
 } from "@/utils/data/taskData";
-import { useTaskFilters, getActiveFiltersList, FilterConfig, TaskFilterState } from "@/hooks/useTaskFilters";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/DropdownMenu";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  Filter,
+  SlidersHorizontal,
+  ArrowUpDown,
+} from "lucide-react";
 
 const MOCK_USERS = [
   { id: "user-1", firstName: "John", lastName: "Doe", email: "john@example.com" },
@@ -104,45 +104,184 @@ const generateMockTasks = () => {
 
 const MOCK_TASKS = generateMockTasks();
 
-function isValidInternalPath(path: string): boolean {
-  if (!path || typeof path !== 'string') return false;
-  if (!path.startsWith('/')) return false;
-  if (path.includes('://') || path.startsWith('//')) return false;
-  return true;
+interface FilterState {
+  search: string;
+  statuses: string[];
+  priorities: string[];
+  types: string[];
+  projects: string[];
+  assignees: string[];
+  reporters: string[];
+  sortField: string;
+  sortOrder: "asc" | "desc";
+  page: number;
+  pageSize: number;
+}
+
+const DEFAULT_FILTERS: FilterState = {
+  search: "",
+  statuses: [],
+  priorities: [],
+  types: [],
+  projects: [],
+  assignees: [],
+  reporters: [],
+  sortField: "createdAt",
+  sortOrder: "desc",
+  page: 1,
+  pageSize: 10,
+};
+
+function getFiltersFromUrl(): Partial<FilterState> {
+  if (typeof window === "undefined") return {};
+
+  const params = new URLSearchParams(window.location.search);
+  const filters: Partial<FilterState> = {};
+
+  if (params.get("search")) filters.search = params.get("search") || "";
+  if (params.get("sortBy")) filters.sortField = params.get("sortBy") || "createdAt";
+  if (params.get("sortOrder")) filters.sortOrder = (params.get("sortOrder") as "asc" | "desc") || "desc";
+  if (params.get("page")) filters.page = parseInt(params.get("page") || "1", 10);
+  if (params.get("pageSize")) filters.pageSize = parseInt(params.get("pageSize") || "10", 10);
+
+  if (params.get("projects")) filters.projects = (params.get("projects") || "").split(",").filter(Boolean);
+  if (params.get("statuses")) filters.statuses = (params.get("statuses") || "").split(",").filter(Boolean);
+  if (params.get("priorities")) filters.priorities = (params.get("priorities") || "").split(",").filter(Boolean);
+  if (params.get("types")) filters.types = (params.get("types") || "").split(",").filter(Boolean);
+  if (params.get("assignees")) filters.assignees = (params.get("assignees") || "").split(",").filter(Boolean);
+  if (params.get("reporters")) filters.reporters = (params.get("reporters") || "").split(",").filter(Boolean);
+
+  return filters;
+}
+
+function syncToUrl(filters: FilterState) {
+  if (typeof window === "undefined") return;
+
+  const params = new URLSearchParams(window.location.search);
+
+  if (filters.search) {
+    params.set("search", filters.search);
+  } else {
+    params.delete("search");
+  }
+
+  if (filters.sortField !== "createdAt") {
+    params.set("sortBy", filters.sortField);
+  } else {
+    params.delete("sortBy");
+  }
+
+  if (filters.sortOrder !== "desc") {
+    params.set("sortOrder", filters.sortOrder);
+  } else {
+    params.delete("sortOrder");
+  }
+
+  if (filters.page > 1) {
+    params.set("page", String(filters.page));
+  } else {
+    params.delete("page");
+  }
+
+  if (filters.pageSize !== 10) {
+    params.set("pageSize", String(filters.pageSize));
+  } else {
+    params.delete("pageSize");
+  }
+
+  if (filters.projects.length > 0) {
+    params.set("projects", filters.projects.join(","));
+  } else {
+    params.delete("projects");
+  }
+
+  if (filters.statuses.length > 0) {
+    params.set("statuses", filters.statuses.join(","));
+  } else {
+    params.delete("statuses");
+  }
+
+  if (filters.priorities.length > 0) {
+    params.set("priorities", filters.priorities.join(","));
+  } else {
+    params.delete("priorities");
+  }
+
+  if (filters.types.length > 0) {
+    params.set("types", filters.types.join(","));
+  } else {
+    params.delete("types");
+  }
+
+  if (filters.assignees.length > 0) {
+    params.set("assignees", filters.assignees.join(","));
+  } else {
+    params.delete("assignees");
+  }
+
+  if (filters.reporters.length > 0) {
+    params.set("reporters", filters.reporters.join(","));
+  } else {
+    params.delete("reporters");
+  }
+
+  const queryString = params.toString();
+  const url = queryString ? `${window.location.pathname}?${queryString}` : window.location.pathname;
+  window.history.replaceState({}, "", url);
 }
 
 export default function DevTasksPage() {
-  const { t } = useTranslation("tasks");
   const router = useRouter();
 
-  const taskFilters = useTaskFilters();
-  const {
-    filters,
-    setSearch,
-    setSortField: setSortFieldFromHook,
-    toggleSortOrder,
-    setPage,
-    setPageSize: setPageSizeFromHook,
-    toggleStatus,
-    togglePriority,
-    toggleType,
-    toggleProject,
-    toggleAssignee,
-    toggleReporter,
-    clearAll: clearAllFilters,
-    hasActiveFilters,
-    activeFiltersCount,
-  } = taskFilters;
+  const isDevMode = process.env.NODE_ENV === "development";
+
+  useEffect(() => {
+    if (!isDevMode) {
+      router.replace("/404");
+    }
+  }, [router, isDevMode]);
+
+  const [filters, setFilters] = useState<FilterState>(() => {
+    const urlFilters = getFiltersFromUrl();
+    return { ...DEFAULT_FILTERS, ...urlFilters };
+  });
 
   const [currentView, setCurrentView] = useState<"list" | "kanban" | "gantt">(() => {
-    const type =
-      typeof window !== "undefined"
-        ? new URLSearchParams(window.location.search).get("type")
-        : null;
+    if (typeof window === "undefined") return "list";
+    const type = new URLSearchParams(window.location.search).get("type");
     return type === "list" || type === "gantt" || type === "kanban" ? type : "list";
   });
 
-  const { createSection } = useGenericFilters();
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+
+  const updateFilters = useCallback((updates: Partial<FilterState>) => {
+    setFilters((prev) => {
+      const newFilters = { ...prev, ...updates, page: updates.page ?? prev.page };
+      if (updates.page === undefined) {
+        newFilters.page = 1;
+      }
+      syncToUrl(newFilters);
+      return newFilters;
+    });
+  }, []);
+
+  const toggleArrayValue = useCallback((array: keyof FilterState, value: string) => {
+    setFilters((prev) => {
+      const currentArray = prev[array] as string[];
+      const newArray = currentArray.includes(value)
+        ? currentArray.filter((v) => v !== value)
+        : [...currentArray, value];
+      const newFilters = { ...prev, [array]: newArray, page: 1 };
+      syncToUrl(newFilters);
+      return newFilters;
+    });
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    const newFilters = { ...DEFAULT_FILTERS };
+    syncToUrl(newFilters);
+    setFilters(newFilters);
+  }, []);
 
   const filteredTasks = useMemo(() => {
     let result = [...MOCK_TASKS];
@@ -203,8 +342,8 @@ export default function DevTasksPage() {
           comparison = a.title.localeCompare(b.title);
           break;
         case "priority":
-          const priorityOrder = { LOW: 0, MEDIUM: 1, HIGH: 2, HIGHEST: 3, URGENT: 4 };
-          comparison = (priorityOrder[a.priority as keyof typeof priorityOrder] || 0) - (priorityOrder[b.priority as keyof typeof priorityOrder] || 0);
+          const priorityOrder: Record<string, number> = { LOW: 0, MEDIUM: 1, HIGH: 2, HIGHEST: 3, URGENT: 4 };
+          comparison = (priorityOrder[a.priority] || 0) - (priorityOrder[b.priority] || 0);
           break;
         case "taskNumber":
           comparison = (a.taskNumber || 0) - (b.taskNumber || 0);
@@ -223,322 +362,54 @@ export default function DevTasksPage() {
     return filteredTasks.slice(start, start + filters.pageSize);
   }, [filteredTasks, filters.page, filters.pageSize]);
 
-  const pagination = useMemo(() => {
-    const totalPages = Math.ceil(filteredTasks.length / filters.pageSize);
-    return {
-      currentPage: filters.page,
-      totalPages: totalPages || 0,
-      totalCount: filteredTasks.length,
-      hasNextPage: filters.page < totalPages,
-      hasPrevPage: filters.page > 1,
-    };
-  }, [filteredTasks.length, filters.page, filters.pageSize]);
-
-  const filterConfigs: {
-    projects?: FilterConfig[];
-    statuses?: FilterConfig[];
-    priorities?: FilterConfig[];
-    types?: FilterConfig[];
-    assignees?: FilterConfig[];
-    reporters?: FilterConfig[];
-  } = useMemo(() => {
-    return {
-      projects: MOCK_PROJECTS.map(p => ({ id: p.id, label: p.name, value: p.id })),
-      statuses: MOCK_STATUSES.map(s => ({ id: s.id, label: s.name, value: s.id, color: s.color })),
-      priorities: TaskPriorities.map(p => ({ id: p.id, label: p.name, value: p.value, color: p.color })),
-      types: Object.keys(TaskTypeIcon).map(t => ({ id: t, label: t.charAt(0) + t.slice(1).toLowerCase(), value: t })),
-      assignees: MOCK_USERS.map(u => ({ id: u.id, label: `${u.firstName} ${u.lastName}`, value: u.id })),
-      reporters: MOCK_USERS.map(u => ({ id: u.id, label: `${u.firstName} ${u.lastName}`, value: u.id })),
-    };
-  }, []);
-
-  const activeFiltersList = useMemo(() => {
-    return getActiveFiltersList(filters, filterConfigs);
-  }, [filters, filterConfigs]);
-
-  const handleRemoveFilter = useCallback((filter: any) => {
-    if (filter.category === "search") {
-      setSearch("");
-    } else if (filter.category === "projects") {
-      toggleProject(filter.value);
-    } else if (filter.category === "statuses") {
-      toggleStatus(filter.value);
-    } else if (filter.category === "priorities") {
-      togglePriority(filter.value);
-    } else if (filter.category === "types") {
-      toggleType(filter.value);
-    } else if (filter.category === "assignees") {
-      toggleAssignee(filter.value);
-    } else if (filter.category === "reporters") {
-      toggleReporter(filter.value);
-    }
-  }, [setSearch, toggleProject, toggleStatus, togglePriority, toggleType, toggleAssignee, toggleReporter]);
+  const hasActiveFilters = 
+    filters.search ||
+    filters.statuses.length > 0 ||
+    filters.priorities.length > 0 ||
+    filters.types.length > 0 ||
+    filters.projects.length > 0 ||
+    filters.assignees.length > 0 ||
+    filters.reporters.length > 0;
 
   const handleViewChange = useCallback((v: "list" | "kanban" | "gantt") => {
     setCurrentView(v);
-    const basePath = "/dev/tasks";
-    if (isValidInternalPath(basePath)) {
-      const params = new URLSearchParams(window.location.search);
-      params.set("type", v);
-      const newUrl = `${basePath}?${params.toString()}`;
-      router.push(newUrl, undefined, {
-        shallow: true,
-      });
-    }
+    const params = new URLSearchParams(window.location.search);
+    params.set("type", v);
+    const newUrl = `/dev/tasks?${params.toString()}`;
+    router.push(newUrl, undefined, { shallow: true });
   }, [router]);
 
-  const clearSearch = useCallback(() => {
-    setSearch("");
-  }, [setSearch]);
-
-  const handleSortFieldChange = useCallback((field: string) => {
-    setSortFieldFromHook(field);
-  }, [setSortFieldFromHook]);
-
-  const handleSortOrderChange = useCallback((order: SortOrder) => {
-    if (order !== filters.sortOrder) {
-      toggleSortOrder();
-    }
-  }, [filters.sortOrder, toggleSortOrder]);
-
-  const handlePageChange = useCallback((page: number) => {
-    setPage(page);
-  }, [setPage]);
-
-  const handlePageSizeChange = useCallback((size: number) => {
-    setPageSizeFromHook(size);
-  }, [setPageSizeFromHook]);
-
-  const statusFilters = useMemo(
-    () =>
-      MOCK_STATUSES.map((status) => ({
-        id: status.id,
-        name: status.name,
-        value: status.id,
-        selected: filters.statuses.includes(status.id),
-        count: MOCK_TASKS.filter((t) => t.statusId === status.id).length,
-        color: status.color,
-      })),
-    [filters.statuses]
-  );
-
-  const priorityFilters = useMemo(
-    () =>
-      TaskPriorities.map((priority) => ({
-        id: priority.id,
-        name: priority.name,
-        value: priority.value,
-        selected: filters.priorities.includes(priority.value),
-        count: MOCK_TASKS.filter((t) => t.priority === priority.value).length,
-        color: priority.color,
-      })),
-    [filters.priorities]
-  );
-
-  const taskTypeFilters = useMemo(
-    () =>
-      Object.keys(TaskTypeIcon).map((type) => {
-        const typeKey = type as keyof typeof TaskTypeIcon;
-        return {
-          id: type,
-          name: type.charAt(0) + type.slice(1).toLowerCase(),
-          value: type,
-          selected: filters.types.includes(type),
-          count: MOCK_TASKS.filter((t) => t.type === type).length,
-        };
-      }),
-    [filters.types]
-  );
-
-  const projectFilters = useMemo(
-    () =>
-      MOCK_PROJECTS.map((project) => ({
-        id: project.id,
-        name: project.name,
-        value: project.id,
-        selected: filters.projects.includes(project.id),
-        count: MOCK_TASKS.filter((t) => t.projectId === project.id).length,
-      })),
-    [filters.projects]
-  );
-
-  const assigneeFilters = useMemo(
-    () =>
-      MOCK_USERS.map((user) => ({
-        id: user.id,
-        name: `${user.firstName} ${user.lastName}`,
-        value: user.id,
-        selected: filters.assignees.includes(user.id),
-        count: MOCK_TASKS.filter((t) =>
-          t.assignees?.some((a) => a.id === user.id)
-        ).length,
-        email: user.email,
-      })),
-    [filters.assignees]
-  );
-
-  const reporterFilters = useMemo(
-    () =>
-      MOCK_USERS.map((user) => ({
-        id: user.id,
-        name: `${user.firstName} ${user.lastName}`,
-        value: user.id,
-        selected: filters.reporters.includes(user.id),
-        count: MOCK_TASKS.filter((t) =>
-          t.reporters?.some((r) => r.id === user.id)
-        ).length,
-        email: user.email,
-      })),
-    [filters.reporters]
-  );
-
-  const filterSections = useMemo(
-    () => [
-      createSection({
-        id: "project",
-        title: "Project",
-        icon: Folder,
-        data: projectFilters,
-        selectedIds: filters.projects,
-        searchable: true,
-        multiSelect: false,
-        onToggle: toggleProject,
-        onSelectAll: undefined,
-        onClearAll: () => {
-          filters.projects.forEach((id) => toggleProject(id));
-        },
-      }),
-      createSection({
-        id: "status",
-        title: "Status",
-        icon: CheckSquare,
-        data: statusFilters,
-        selectedIds: filters.statuses,
-        searchable: false,
-        onToggle: toggleStatus,
-        onSelectAll: () => {
-          MOCK_STATUSES.forEach((s) => {
-            if (!filters.statuses.includes(s.id)) {
-              toggleStatus(s.id);
-            }
-          });
-        },
-        onClearAll: () => {
-          filters.statuses.forEach((id) => toggleStatus(id));
-        },
-      }),
-      createSection({
-        id: "priority",
-        title: "Priority",
-        icon: Flame,
-        data: priorityFilters,
-        selectedIds: filters.priorities,
-        searchable: false,
-        onToggle: togglePriority,
-        onSelectAll: () => {
-          TaskPriorities.forEach((p) => {
-            if (!filters.priorities.includes(p.value)) {
-              togglePriority(p.value);
-            }
-          });
-        },
-        onClearAll: () => {
-          filters.priorities.forEach((id) => togglePriority(id));
-        },
-      }),
-      createSection({
-        id: "type",
-        title: "Type",
-        icon: Shapes,
-        data: taskTypeFilters,
-        selectedIds: filters.types,
-        searchable: false,
-        onToggle: toggleType,
-        onSelectAll: () => {
-          Object.keys(TaskTypeIcon).forEach((t) => {
-            if (!filters.types.includes(t)) {
-              toggleType(t);
-            }
-          });
-        },
-        onClearAll: () => {
-          filters.types.forEach((id) => toggleType(id));
-        },
-      }),
-      createSection({
-        id: "assignee",
-        title: "Assignee",
-        icon: User,
-        data: assigneeFilters,
-        selectedIds: filters.assignees,
-        searchable: true,
-        onToggle: toggleAssignee,
-        onSelectAll: () => {
-          MOCK_USERS.forEach((u) => {
-            if (!filters.assignees.includes(u.id)) {
-              toggleAssignee(u.id);
-            }
-          });
-        },
-        onClearAll: () => {
-          filters.assignees.forEach((id) => toggleAssignee(id));
-        },
-      }),
-      createSection({
-        id: "reporter",
-        title: "Reporter",
-        icon: Users,
-        data: reporterFilters,
-        selectedIds: filters.reporters,
-        searchable: true,
-        onToggle: toggleReporter,
-        onSelectAll: () => {
-          MOCK_USERS.forEach((u) => {
-            if (!filters.reporters.includes(u.id)) {
-              toggleReporter(u.id);
-            }
-          });
-        },
-        onClearAll: () => {
-          filters.reporters.forEach((id) => toggleReporter(id));
-        },
-      }),
-    ],
-    [
-      projectFilters,
-      statusFilters,
-      priorityFilters,
-      taskTypeFilters,
-      assigneeFilters,
-      reporterFilters,
-      filters.projects,
-      filters.statuses,
-      filters.priorities,
-      filters.types,
-      filters.assignees,
-      filters.reporters,
-      toggleProject,
-      toggleStatus,
-      togglePriority,
-      toggleType,
-      toggleAssignee,
-      toggleReporter,
-      createSection,
-    ]
-  );
+  const renderEmptyState = () => {
+    return (
+      <div className="text-center py-16 border border-[var(--border)] rounded-lg">
+        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-[var(--muted)]/30 mb-4">
+          <Filter className="w-8 h-8 text-[var(--muted-foreground)]" />
+        </div>
+        <h3 className="text-lg font-semibold text-[var(--foreground)] mb-2">
+          {hasActiveFilters ? "No tasks found" : "No tasks yet"}
+        </h3>
+        <p className="text-[var(--muted-foreground)] mb-6 max-w-md mx-auto">
+          {hasActiveFilters
+            ? "No tasks match your current filters. Try adjusting your search or filter criteria."
+            : "There are no tasks yet. Create your first task to get started."}
+        </p>
+        {hasActiveFilters && (
+          <Button
+            onClick={clearAllFilters}
+            variant="outline"
+            className="mr-2"
+          >
+            <X className="w-4 h-4 mr-2" />
+            Clear Filters
+          </Button>
+        )}
+      </div>
+    );
+  };
 
   const renderTaskList = () => {
     if (paginatedTasks.length === 0) {
-      return (
-        <EmptyState
-          filters={filters}
-          activeFilters={activeFiltersList}
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={clearAllFilters}
-          canCreateTask={true}
-          onCreateTask={() => {}}
-        />
-      );
+      return renderEmptyState();
     }
 
     return (
@@ -626,7 +497,7 @@ export default function DevTasksPage() {
         <p className="text-lg font-medium mb-2">Gantt View</p>
         <p className="text-sm">This is a placeholder for the Gantt chart view.</p>
         <p className="text-xs mt-2">
-          Filter conditions preserved: {hasActiveFilters ? `${activeFiltersCount} active filters` : "No filters"}
+          Filter conditions preserved: {hasActiveFilters ? "Active filters in URL" : "No filters"}
         </p>
       </div>
     </div>
@@ -638,11 +509,24 @@ export default function DevTasksPage() {
         <p className="text-lg font-medium mb-2">Kanban View</p>
         <p className="text-sm">Kanban view is only available in project context.</p>
         <p className="text-xs mt-2">
-          Filter conditions preserved: {hasActiveFilters ? `${activeFiltersCount} active filters` : "No filters"}
+          Filter conditions preserved: {hasActiveFilters ? "Active filters in URL" : "No filters"}
         </p>
       </div>
     </div>
   );
+
+  const activeFilterCount = 
+    (filters.search ? 1 : 0) +
+    filters.statuses.length +
+    filters.priorities.length +
+    filters.types.length +
+    filters.projects.length +
+    filters.assignees.length +
+    filters.reporters.length;
+
+  if (!isDevMode) {
+    return null;
+  }
 
   return (
     <div className="min-h-screen bg-[var(--background)]">
@@ -665,83 +549,318 @@ export default function DevTasksPage() {
         </div>
 
         <div className="sticky top-0 z-40 bg-[var(--background)]/95 backdrop-blur pb-2 border-b border-[var(--border)]/10">
-          <PageHeader
-            title="Tasks"
-            description="Manage and filter your tasks"
-            actions={
-              <div className="flex flex-col sm:flex-row sm:items-center sm:gap-3 gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="relative w-full sm:max-w-xs">
-                    <HiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted-foreground)]" />
-                    <Input
-                      type="text"
-                      placeholder="Search tasks..."
-                      value={filters.search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      className="pl-10 rounded-md border border-[var(--border)]"
-                    />
-                    {filters.search && (
-                      <button
-                        onClick={clearSearch}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
-                      >
-                        <HiXMark size={16} />
-                      </button>
-                    )}
-                  </div>
-                  {currentView === "list" && (
-                    <FilterDropdown
-                      sections={filterSections}
-                      title="Filters"
-                      activeFiltersCount={activeFiltersCount}
-                      onClearAllFilters={clearAllFilters}
-                      placeholder="Filter results"
-                      dropdownWidth="w-56"
-                      showApplyButton={false}
-                    />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+            <div>
+              <h2 className="text-lg font-semibold text-[var(--foreground)]">Tasks</h2>
+              <p className="text-sm text-[var(--muted-foreground)]">Manage and filter your tasks</p>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:gap-3 gap-2">
+              <div className="flex items-center gap-2">
+                <div className="relative w-full sm:max-w-xs">
+                  <HiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted-foreground)]" />
+                  <Input
+                    type="text"
+                    placeholder="Search tasks..."
+                    value={filters.search}
+                    onChange={(e) => updateFilters({ search: e.target.value })}
+                    className="pl-10 rounded-md border border-[var(--border)]"
+                  />
+                  {filters.search && (
+                    <button
+                      onClick={() => updateFilters({ search: "" })}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                    >
+                      <HiXMark size={16} />
+                    </button>
                   )}
                 </div>
-                <ActionButton
-                  primary
-                  showPlusIcon
-                  onClick={() => {}}
-                >
-                  Create Task
-                </ActionButton>
+                {currentView === "list" && (
+                  <DropdownMenu open={isFilterOpen} onOpenChange={setIsFilterOpen}>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="relative"
+                      >
+                        <SlidersHorizontal className="h-5 w-5" />
+                        {activeFilterCount > 0 && (
+                          <Badge
+                            variant="secondary"
+                            className="absolute -top-2 -right-2 h-5 min-w-[1.25rem] px-1.5 flex items-center justify-center bg-[var(--primary)] text-[var(--primary-foreground)] text-[10px] font-bold border-2 border-[var(--background)] rounded-full"
+                          >
+                            {activeFilterCount}
+                          </Badge>
+                        )}
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-56 p-0 bg-[var(--card)] border border-[var(--border)]"
+                    >
+                      <div className="bg-gradient-to-r from-[var(--accent)] to-[var(--muted)] p-2.5 border-b border-[var(--border)]">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <Filter className="h-4 w-4 text-[var(--primary)]" />
+                            <h3 className="font-medium text-sm text-[var(--card-foreground)]">Filters</h3>
+                          </div>
+                          {hasActiveFilters && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={clearAllFilters}
+                              className="h-5 px-1.5 text-xs hover:bg-[var(--accent)] text-[var(--muted-foreground)]"
+                            >
+                              Clear all
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="max-h-80 overflow-y-auto">
+                        <div className="p-2 border-b border-[var(--border)]">
+                          <div className="text-xs font-medium text-[var(--foreground)] mb-2">Status</div>
+                          <div className="space-y-1">
+                            {MOCK_STATUSES.map((status) => (
+                              <label
+                                key={status.id}
+                                className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--accent)] cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={filters.statuses.includes(status.id)}
+                                  onChange={() => toggleArrayValue("statuses", status.id)}
+                                  className="rounded"
+                                />
+                                <div
+                                  className="w-3 h-3 rounded-full"
+                                  style={{ backgroundColor: status.color }}
+                                />
+                                <span className="text-sm text-[var(--foreground)]">{status.name}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-2 border-b border-[var(--border)]">
+                          <div className="text-xs font-medium text-[var(--foreground)] mb-2">Priority</div>
+                          <div className="space-y-1">
+                            {TaskPriorities.map((priority) => (
+                              <label
+                                key={priority.id}
+                                className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--accent)] cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={filters.priorities.includes(priority.value)}
+                                  onChange={() => toggleArrayValue("priorities", priority.value)}
+                                  className="rounded"
+                                />
+                                <div
+                                  className="w-3 h-3 rounded-full"
+                                  style={{ backgroundColor: priority.color }}
+                                />
+                                <span className="text-sm text-[var(--foreground)]">{priority.name}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-2 border-b border-[var(--border)]">
+                          <div className="text-xs font-medium text-[var(--foreground)] mb-2">Type</div>
+                          <div className="space-y-1">
+                            {Object.entries(TaskTypeIcon).map(([type]) => (
+                              <label
+                                key={type}
+                                className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--accent)] cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={filters.types.includes(type)}
+                                  onChange={() => toggleArrayValue("types", type)}
+                                  className="rounded"
+                                />
+                                <span className="text-sm text-[var(--foreground)]">{type}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-2">
+                          <div className="text-xs font-medium text-[var(--foreground)] mb-2">Project</div>
+                          <div className="space-y-1">
+                            {MOCK_PROJECTS.map((project) => (
+                              <label
+                                key={project.id}
+                                className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--accent)] cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={filters.projects.includes(project.id)}
+                                  onChange={() => toggleArrayValue("projects", project.id)}
+                                  className="rounded"
+                                />
+                                <span className="text-sm text-[var(--foreground)]">{project.name}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </div>
-            }
-          />
+              <Button>
+                <span className="mr-2">+</span>
+                Create Task
+              </Button>
+            </div>
+          </div>
 
           {hasActiveFilters && (
-            <div className="py-2 px-1 border-t border-[var(--border)]/50">
-              <ActiveFilterBadges
-                filters={filters}
-                activeFilters={activeFiltersList}
-                onRemoveFilter={handleRemoveFilter}
-                onClearAll={clearAllFilters}
-              />
+            <div className="flex flex-wrap items-center gap-2 py-2 px-1 border-t border-[var(--border)]/50">
+              <span className="text-xs text-[var(--muted-foreground)]">Active filters:</span>
+              
+              {filters.search && (
+                <Badge
+                  variant="secondary"
+                  className="cursor-pointer hover:bg-[var(--accent)]"
+                  onClick={() => updateFilters({ search: "" })}
+                >
+                  Search: {filters.search}
+                  <X className="w-3 h-3 ml-1" />
+                </Badge>
+              )}
+
+              {filters.statuses.map((statusId) => {
+                const status = MOCK_STATUSES.find(s => s.id === statusId);
+                return status ? (
+                  <Badge
+                    key={statusId}
+                    variant="secondary"
+                    className="cursor-pointer hover:bg-[var(--accent)]"
+                    onClick={() => toggleArrayValue("statuses", statusId)}
+                  >
+                    Status: {status.name}
+                    <X className="w-3 h-3 ml-1" />
+                  </Badge>
+                ) : null;
+              })}
+
+              {filters.priorities.map((priorityValue) => {
+                const priority = TaskPriorities.find(p => p.value === priorityValue);
+                return priority ? (
+                  <Badge
+                    key={priorityValue}
+                    variant="secondary"
+                    className="cursor-pointer hover:bg-[var(--accent)]"
+                    onClick={() => toggleArrayValue("priorities", priorityValue)}
+                  >
+                    Priority: {priority.name}
+                    <X className="w-3 h-3 ml-1" />
+                  </Badge>
+                ) : null;
+              })}
+
+              {filters.types.map((type) => (
+                <Badge
+                  key={type}
+                  variant="secondary"
+                  className="cursor-pointer hover:bg-[var(--accent)]"
+                  onClick={() => toggleArrayValue("types", type)}
+                >
+                  Type: {type}
+                  <X className="w-3 h-3 ml-1" />
+                </Badge>
+              ))}
+
+              {filters.projects.map((projectId) => {
+                const project = MOCK_PROJECTS.find(p => p.id === projectId);
+                return project ? (
+                  <Badge
+                    key={projectId}
+                    variant="secondary"
+                    className="cursor-pointer hover:bg-[var(--accent)]"
+                    onClick={() => toggleArrayValue("projects", projectId)}
+                  >
+                    Project: {project.name}
+                    <X className="w-3 h-3 ml-1" />
+                  </Badge>
+                ) : null;
+              })}
+
+              {hasActiveFilters && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearAllFilters}
+                  className="text-xs h-6 px-2"
+                >
+                  Clear all
+                </Button>
+              )}
             </div>
           )}
 
-          <div className="py-3 border-t border-[var(--border)]/50">
-            <TabView
-              currentView={currentView}
-              onViewChange={handleViewChange}
-              viewKanban={true}
-              viewGantt={true}
-              rightContent={
-                currentView === "list" && (
-                  <div className="flex items-center gap-2">
-                    <SortingManager
-                      sortField={filters.sortField}
-                      sortOrder={filters.sortOrder}
-                      onSortFieldChange={handleSortFieldChange}
-                      onSortOrderChange={handleSortOrderChange}
-                    />
-                  </div>
-                )
-              }
-            />
+          <div className="flex items-center justify-between py-3 border-t border-[var(--border)]/50">
+            <div className="flex space-x-6" aria-label="Tabs">
+              {(["list", "kanban", "gantt"] as const).map((view) => (
+                <button
+                  key={view}
+                  onClick={() => handleViewChange(view)}
+                  className={`flex items-center gap-2 px-1 py-2 text-sm font-medium relative transition-colors cursor-pointer ${
+                    currentView === view
+                      ? "text-[var(--foreground)]"
+                      : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                  }`}
+                >
+                  {view.charAt(0).toUpperCase() + view.slice(1)}
+                  {currentView === view && (
+                    <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--primary)]" />
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {currentView === "list" && (
+              <div className="flex items-center gap-2">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm">
+                      <ArrowUpDown className="w-4 h-4 mr-2" />
+                      Sort
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="bg-[var(--card)] border-[var(--border)]">
+                    {[
+                      { label: "Created Date", value: "createdAt" },
+                      { label: "Updated Date", value: "updatedAt" },
+                      { label: "Due Date", value: "dueDate" },
+                      { label: "Title", value: "title" },
+                      { label: "Priority", value: "priority" },
+                      { label: "Task Number", value: "taskNumber" },
+                    ].map((option) => (
+                      <DropdownMenuItem
+                        key={option.value}
+                        onClick={() => {
+                          if (filters.sortField === option.value) {
+                            updateFilters({ sortOrder: filters.sortOrder === "asc" ? "desc" : "asc" });
+                          } else {
+                            updateFilters({ sortField: option.value, sortOrder: "desc" });
+                          }
+                        }}
+                      >
+                        {option.label}
+                        {filters.sortField === option.value && (
+                          <span className="ml-2 text-xs text-[var(--muted-foreground)]">
+                            ({filters.sortOrder === "asc" ? "asc" : "desc"})
+                          </span>
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
           </div>
         </div>
 
@@ -752,14 +871,44 @@ export default function DevTasksPage() {
         </div>
 
         {currentView === "list" && paginatedTasks.length > 0 && (
-          <div className="mt-4 border-t border-[var(--border)]/50 py-4">
-            <Pagination
-              pagination={pagination}
-              pageSize={filters.pageSize}
-              onPageSizeChange={handlePageSizeChange}
-              onPageChange={handlePageChange}
-              itemType="tasks"
-            />
+          <div className="mt-4 flex items-center justify-between border-t border-[var(--border)]/50 py-4">
+            <div className="text-sm text-[var(--muted-foreground)]">
+              Showing {(filters.page - 1) * filters.pageSize + 1} to {Math.min(filters.page * filters.pageSize, filteredTasks.length)} of {filteredTasks.length} tasks
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={filters.pageSize}
+                onChange={(e) => updateFilters({ pageSize: parseInt(e.target.value, 10) })}
+                className="text-sm border border-[var(--border)] rounded px-2 py-1 bg-[var(--background)]"
+              >
+                <option value={10}>10 per page</option>
+                <option value={25}>25 per page</option>
+                <option value={50}>50 per page</option>
+                <option value={100}>100 per page</option>
+              </select>
+              
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => updateFilters({ page: filters.page - 1 })}
+                  disabled={filters.page <= 1}
+                >
+                  Prev
+                </Button>
+                <span className="text-sm text-[var(--muted-foreground)] px-2">
+                  Page {filters.page} of {Math.ceil(filteredTasks.length / filters.pageSize) || 1}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => updateFilters({ page: filters.page + 1 })}
+                  disabled={filters.page >= Math.ceil(filteredTasks.length / filters.pageSize)}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -768,14 +917,14 @@ export default function DevTasksPage() {
             How to test:
           </h3>
           <ul className="text-xs text-[var(--muted-foreground)] space-y-1">
-            <li>1. Enter a search keyword (e.g., "fix", "add")</li>
+            <li>1. Enter a search keyword (e.g., "fix", "add", "bug")</li>
             <li>2. Click the filter dropdown and select some conditions</li>
-            <li>3. Check the ActiveFilterBadges below the search bar</li>
-            <li>4. Try sorting by different fields and orders</li>
+            <li>3. Check the active filter badges below the search bar</li>
+            <li>4. Try sorting by different fields (click "Sort" dropdown)</li>
             <li>5. Switch between List, Kanban, and Gantt views</li>
             <li>6. Refresh the page - all filters should be preserved in the URL</li>
             <li>7. Click "Clear all" or individual badges to remove filters</li>
-            <li>8. Try filtering to get no results - check the EmptyState component</li>
+            <li>8. Try filtering to get no results (e.g., search for "xyz123") - check the EmptyState</li>
           </ul>
         </div>
       </div>

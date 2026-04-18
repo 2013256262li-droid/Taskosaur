@@ -886,25 +886,27 @@ function WorkspaceTasksContent() {
             actions={
               <div className="flex flex-col sm:flex-row sm:items-center sm:gap-3 gap-2">
                 <div className="flex items-center gap-2">
-                  <div className="relative w-full sm:max-w-xs">
-                    <HiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted-foreground)]" />
-                    <Input
-                      type="text"
-                      placeholder={t("searchPlaceholder")}
-                      value={filters.search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      className="pl-10 rounded-md border border-[var(--border)]"
-                    />
-                    {filters.search && (
-                      <button
-                        onClick={clearSearch}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
-                      >
-                        <HiXMark size={16} />
-                      </button>
-                    )}
-                  </div>
-                  {currentView === "list" && (
+                  {isAuth && (
+                    <div className="relative w-full sm:max-w-xs">
+                      <HiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted-foreground)]" />
+                      <Input
+                        type="text"
+                        placeholder={t("searchPlaceholder")}
+                        value={filters.search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        className="pl-10 rounded-md border border-[var(--border)]"
+                      />
+                      {filters.search && (
+                        <button
+                          onClick={clearSearch}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                        >
+                          <HiXMark size={16} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {isAuth && currentView === "list" && (
                     <FilterDropdown
                       sections={filterSections}
                       title={t("advancedFilters")}
@@ -972,6 +974,9 @@ function WorkspaceTasksContent() {
           <TabView
             currentView={currentView}
             onViewChange={(v) => {
+              if (!isAuth && v !== "list") {
+                return;
+              }
               setCurrentView(v);
               const safeSlug = sanitizeSlug(workspaceSlug);
               if (!safeSlug) {
@@ -979,9 +984,12 @@ function WorkspaceTasksContent() {
                 router.push('/');
                 return;
               }
-              const path = `/${safeSlug}/tasks?type=${v}`;
-              if (isValidInternalPath(path.split('?')[0])) {
-                router.push(path, undefined, {
+              const basePath = `/${safeSlug}/tasks`;
+              if (isValidInternalPath(basePath)) {
+                const params = new URLSearchParams(window.location.search);
+                params.set("type", v);
+                const newUrl = `${basePath}?${params.toString()}`;
+                router.push(newUrl, undefined, {
                   shallow: true,
                 });
               } else {
@@ -989,9 +997,10 @@ function WorkspaceTasksContent() {
               }
             }}
             viewKanban={false}
+            viewGantt={isAuth}
             rightContent={
               <>
-                {currentView === "gantt" && (
+                {isAuth && currentView === "gantt" && (
                   <div className="flex items-center bg-[var(--odd-row)] rounded-lg p-1 shadow-sm">
                     {(["days", "weeks", "months"] as const).map((mode) => (
                       <button
